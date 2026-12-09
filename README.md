@@ -66,3 +66,4 @@ acoustic-doa-backend/
 - [REST & SSE API Specification](docs/API_SPECIFICATION.md)
 - [Binary Protocol Specification](docs/BINARY_PROTOCOL.md)
 - [OpenAPI 3.1 Spec](public/openapi.yaml)
+- [Postman API Showcase Collection](postman/README.md)

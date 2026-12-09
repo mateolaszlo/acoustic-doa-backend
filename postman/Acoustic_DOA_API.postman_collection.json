@@ -1,0 +1,1271 @@
+{
+  "info": {
+    "_postman_id": "a4c8e1d0-2b5f-4e8a-8d31-6f9c4b1e2000",
+    "name": "Acoustic DOA Backend API Showcase",
+    "description": "End-to-end Postman showcase and automated test suite for the Acoustic DOA Backend.\n\nGateways:\n- Device HTTP Gateway: {{http_base_url}} (PORT_HTTP=3000)\n- Management & Dashboard HTTPS Gateway: {{https_base_url}} (PORT_HTTPS=8443)\n\nBefore running:\n1. Select the 'Acoustic DOA - Local (HTTP :3000 / HTTPS :8443)' environment.\n2. Disable Settings -> General -> SSL certificate verification for self-signed localhost TLS.\n3. In Folder 03, attach postman/sample_batch.bin on 'POST Binary Measurement Batch (Valid CRC32)'.\n4. When running Collection Runner, uncheck Folder 08 (long-lived SSE stream).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "01 - Gateway Health & Discovery",
+      "description": "Verifies both the HTTPS Management Gateway (:8443) and the HTTP Device Ingestion Gateway (:3000) are online.",
+      "item": [
+        {
+          "name": "GET Healthcheck (HTTPS :8443)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Response confirms healthy server', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.status).to.eql('ok');",
+                  "  pm.expect(json.uptime).to.be.a('number');",
+                  "  pm.expect(json.timestamp).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{https_base_url}}/health",
+            "description": "Lightweight JSON health probe over the HTTPS gateway."
+          }
+        },
+        {
+          "name": "GET Gateway Status Page (HTML)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Renders EJS Gateway Status HTML', () => {",
+                  "  pm.expect(pm.response.headers.get('Content-Type')).to.include('text/html');",
+                  "  pm.expect(pm.response.text()).to.include('Acoustic DOA Gateway');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{https_base_url}}/",
+            "description": "Server-rendered EJS gateway overview page showing uptime, devices, and active SSE count."
+          }
+        },
+        {
+          "name": "GET API v1 Discovery",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns API discovery map and Swagger URL', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.status).to.eql('online');",
+                  "  pm.expect(json.docs_url).to.eql('/api/docs');",
+                  "  pm.expect(json.endpoints).to.include.keys('devices', 'measurements', 'stream', 'tracks', 'zones', 'studio');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{https_base_url}}/api/v1",
+            "description": "Root API v1 discovery document listing all available endpoint paths."
+          }
+        },
+        {
+          "name": "GET Healthcheck (Device HTTP :3000)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Device HTTP gateway returns 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Status is ok', () => pm.expect(pm.response.json().status).to.eql('ok'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{http_base_url}}/health",
+            "description": "Verifies the lightweight HTTP gateway used by ESP32 nodes on port 3000."
+          }
+        }
+      ]
+    },
+    {
+      "name": "02 - Authentication & RBAC Security",
+      "description": "Demonstrates JWT + HttpOnly cookie sessions, negative auth checks (401), and viewer vs admin RBAC enforcement (403).",
+      "item": [
+        {
+          "name": "GET Devices (Unauthenticated - Expect 401)",
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Unauthenticated request rejected with 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code is UNAUTHORIZED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{https_base_url}}/api/v1/devices",
+            "description": "Negative test: protected endpoints must reject requests lacking a valid cookie or Bearer token."
+          }
+        },
+        {
+          "name": "POST Login (Invalid Credentials - Expect 401)",
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid login rejected with 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code is AUTH_FAILED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('AUTH_FAILED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{admin_username}}\",\n  \"password\": \"wrong-password-999\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/auth/login",
+            "description": "Negative test: wrong password returns 401 AUTH_FAILED."
+          }
+        },
+        {
+          "name": "POST Login (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Admin login returns 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Issues JWT and HttpOnly acoustic_session cookie', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.user.role).to.eql('admin');",
+                  "  pm.expect(json.token).to.be.a('string').and.not.be.empty;",
+                  "  pm.environment.set('admin_token', json.token);",
+                  "  const setCookie = pm.response.headers.get('Set-Cookie') || '';",
+                  "  pm.expect(setCookie).to.include('acoustic_session=');",
+                  "  pm.expect(setCookie).to.include('HttpOnly');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{admin_username}}\",\n  \"password\": \"{{admin_password}}\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/auth/login",
+            "description": "Authenticates the administrator and stores admin_token in the active environment."
+          }
+        },
+        {
+          "name": "GET Active Profile (/auth/me)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns authenticated admin profile', () => {",
+                  "  const user = pm.response.json().user;",
+                  "  pm.expect(user.role).to.eql('admin');",
+                  "  pm.expect(user.username).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/auth/me",
+            "description": "Verifies live DB session resolution for the authenticated admin."
+          }
+        },
+        {
+          "name": "POST Login (Viewer)",
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Viewer login returns 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns viewer role and JWT', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.user.role).to.eql('viewer');",
+                  "  pm.expect(json.token).to.be.a('string').and.not.be.empty;",
+                  "  pm.environment.set('viewer_token', json.token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"{{viewer_username}}\",\n  \"password\": \"{{viewer_password}}\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/auth/login",
+            "description": "Authenticates the viewer account and stores viewer_token for RBAC checks."
+          }
+        },
+        {
+          "name": "POST Create Device as Viewer (Expect 403)",
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Viewer blocked from admin mutation with 403', () => pm.response.to.have.status(403));",
+                  "pm.test('Error code is FORBIDDEN', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{viewer_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Unauthorized Node\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices",
+            "description": "Negative RBAC test: viewer role must receive 403 FORBIDDEN on admin endpoints."
+          }
+        }
+      ]
+    },
+    {
+      "name": "03 - ESP32 Hardware Ingestion (HTTP :3000)",
+      "description": "Showcases the embedded LAN HTTP gateway: x-api-key authentication, DSP calibration sync, binary CRC32 validation, and live telemetry ingestion.",
+      "item": [
+        {
+          "name": "GET Device Calibration (Missing API Key - Expect 401)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Missing x-api-key rejected with 401', () => pm.response.to.have.status(401));",
+                  "pm.test('Error code is UNAUTHORIZED', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('UNAUTHORIZED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{http_base_url}}/api/v1/devices/{{device_id}}/calibration",
+            "description": "Negative test: ESP32 calibration polling requires a valid x-api-key header."
+          }
+        },
+        {
+          "name": "GET Device Calibration (Valid x-api-key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns DSP parameters and server_time_unix_ms', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.device_id).to.eql(Number(pm.environment.get('device_id')));",
+                  "  pm.expect(json.sample_rate).to.be.oneOf([44100, 48000]);",
+                  "  pm.expect(json.window_size).to.eql(1024);",
+                  "  pm.expect(json.server_time_unix_ms).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "x-api-key", "value": "{{device_api_key}}" },
+              { "key": "Accept", "value": "application/json" }
+            ],
+            "url": "{{http_base_url}}/api/v1/devices/{{device_id}}/calibration",
+            "description": "Polled by ESP32 firmware on boot and every 60s to synchronize DSP thresholds and UTC clock."
+          }
+        },
+        {
+          "name": "POST Measurements (Wrong Content-Type - Expect 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('JSON body rejected with 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code is INVALID_CONTENT_TYPE', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_CONTENT_TYPE');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{device_api_key}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\"angle\": 15}"
+            },
+            "url": "{{http_base_url}}/api/v1/measurements",
+            "description": "Negative test: /measurements strictly requires Content-Type: application/octet-stream."
+          }
+        },
+        {
+          "name": "POST Measurements (Corrupted Binary / Bad CRC - Expect 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Corrupted binary rejected with 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code is INVALID_BINARY_PAYLOAD', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('INVALID_BINARY_PAYLOAD');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{device_api_key}}" },
+              { "key": "Content-Type", "value": "application/octet-stream" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "NOT_A_VALID_BINARY_DOA_PACKET_123456"
+            },
+            "url": "{{http_base_url}}/api/v1/measurements",
+            "description": "Negative test: malformed header/CRC32 fails binary validation with HTTP 400."
+          }
+        },
+        {
+          "name": "POST Binary Measurement Batch (Valid CRC32 - sample_batch.bin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Binary batch accepted with 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Ingests 3 records and updates tracker & PTZ director', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.status).to.eql('success');",
+                  "  pm.expect(json.accepted).to.eql(3);",
+                  "  pm.expect(json.active_tracks).to.be.at.least(1);",
+                  "  pm.expect(json.live_cam_id).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "x-api-key", "value": "{{device_api_key}}" },
+              { "key": "Content-Type", "value": "application/octet-stream" }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": "postman/sample_batch.bin"
+              }
+            },
+            "url": "{{http_base_url}}/api/v1/measurements",
+            "description": "Uploads postman/sample_batch.bin (76 bytes: 12B header + 3x20B records + 4B IEEE 802.3 CRC32) with CLOCK_FLAG_MONOTONIC_UPTIME. Runs ClockFusionService -> MultiTargetTracker -> PTZDirectorService -> SQLite WAL -> SSE broadcast."
+          }
+        }
+      ]
+    },
+    {
+      "name": "04 - Telemetry, Tracking & Analytics",
+      "description": "Queries persisted acoustic measurements, active Kalman multi-target tracks, and 36-bin directional statistics over HTTPS.",
+      "item": [
+        {
+          "name": "GET Latest Measurements (REST Fallback)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns chronological records array', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.records).to.be.an('array');",
+                  "  pm.expect(json.latest_timestamp_ms).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/measurements/latest?limit=10",
+            "description": "Polls the most recent measurements for the device."
+          }
+        },
+        {
+          "name": "GET Filtered Historical Measurements",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns paginated total and filtered records', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.records).to.be.an('array');",
+                  "  json.records.forEach((r) => pm.expect(r.confidence).to.be.at.least(0.3));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/measurements?limit=20&offset=0&min_confidence=0.3",
+            "description": "Historical measurement query with confidence filtering and pagination."
+          }
+        },
+        {
+          "name": "GET All-Time Measurement Count",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns numeric total count', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.total).to.be.a('number').and.at.least(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/count",
+            "description": "Returns the total persisted measurement count for the device."
+          }
+        },
+        {
+          "name": "GET Active Multi-Target Tracks",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns active/coasting Kalman tracks snapshot', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.track_count).to.be.a('number');",
+                  "  pm.expect(json.tracks).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/tracks",
+            "description": "Retrieves live circular Kalman speaker tracks (slots 0..2)."
+          }
+        },
+        {
+          "name": "GET Acoustic Stats (36 Angular Bins)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns 36 10-degree angular bins and SPL metrics', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.timeframe).to.eql('1h');",
+                  "  pm.expect(json.angularBins36).to.be.an('array').with.lengthOf(36);",
+                  "  pm.expect(json.avgSplDb).to.be.a('number');",
+                  "  pm.expect(json.peakSplDb).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/stats?timeframe=1h",
+            "description": "Aggregated SPL and 36-bin polar radiation histogram (excludes LEAVE events)."
+          }
+        }
+      ]
+    },
+    {
+      "name": "05 - Calibration, Spatial Zones & PTZ Studio",
+      "description": "Showcases admin DSP configuration validation, circular-mean zero-angle trim, wrap-around spatial geofences, and virtual PTZ studio layout.",
+      "item": [
+        {
+          "name": "GET Device Config",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.environment.set('saved_corr_threshold', String(json.correlation_threshold));",
+                  "pm.environment.set('saved_angle_offset', String(json.angle_offset_deg));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/config",
+            "description": "Reads current DSP calibration profile and saves original values to restore after test updates."
+          }
+        },
+        {
+          "name": "PUT Device Config (Invalid Hysteresis - Expect 400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Invalid hysteresis > sector width rejected with 400', () => pm.response.to.have.status(400));",
+                  "pm.test('Error code is VALIDATION_ERROR', () => {",
+                  "  pm.expect(pm.response.json().error.code).to.eql('VALIDATION_ERROR');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sector_width_deg\": 10.0,\n  \"sector_hysteresis_deg\": 15.0\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/config",
+            "description": "Negative validation test: sector_hysteresis_deg cannot exceed sector_width_deg."
+          }
+        },
+        {
+          "name": "PUT Device Config (Update Correlation Threshold)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Updated correlation_threshold to 0.45', () => {",
+                  "  pm.expect(pm.response.json().correlation_threshold).to.eql(0.45);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"correlation_threshold\": 0.45\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/config",
+            "description": "Updates correlation_threshold and broadcasts device_config over SSE."
+          }
+        },
+        {
+          "name": "POST Trigger Zero-Angle Calibration",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns circular-mean trim result', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.include.keys('success', 'previousOffset', 'newOffset', 'samplesUsed');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sample_count\": 20\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/calibrate/zero-angle",
+            "description": "Computes confidence-weighted circular mean of recent detections to auto-trim angle_offset_deg."
+          }
+        },
+        {
+          "name": "PUT Restore Original Config Values",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Restored original calibration values', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"correlation_threshold\": {{saved_corr_threshold}},\n  \"angle_offset_deg\": {{saved_angle_offset}}\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/config",
+            "description": "Restores correlation_threshold and angle_offset_deg captured before the demo mutation."
+          }
+        },
+        {
+          "name": "GET Spatial Zones",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns array of spatial zones', () => pm.expect(pm.response.json()).to.be.an('array'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/zones",
+            "description": "Lists configured angular geofence sectors for the device."
+          }
+        },
+        {
+          "name": "PUT Spatial Zones (With South-Seam Wrap-Around)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Saves 4 zones including +-180 wrap-around sector', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.zones).to.have.lengthOf(4);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"zones\": [\n    { \"name\": \"Podium / Stage\", \"min_angle_deg\": -30, \"max_angle_deg\": 30, \"color\": \"#10b981\", \"alert_threshold_db\": 75 },\n    { \"name\": \"Audience Left\", \"min_angle_deg\": -90, \"max_angle_deg\": -30, \"color\": \"#818cf8\", \"alert_threshold_db\": 75 },\n    { \"name\": \"Audience Right\", \"min_angle_deg\": 30, \"max_angle_deg\": 90, \"color\": \"#38bdf8\", \"alert_threshold_db\": 75 },\n    { \"name\": \"Rear Gallery (Wrap)\", \"min_angle_deg\": 150, \"max_angle_deg\": -150, \"color\": \"#f59e0b\", \"alert_threshold_db\": 78 }\n  ]\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/zones",
+            "description": "Replaces device zones atomically, demonstrating circular wrap-around support across +-180 degrees."
+          }
+        },
+        {
+          "name": "GET PTZ Studio Configuration",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Returns room layout, cameras, and director config', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json).to.include.keys('roomLayout', 'cameras', 'directorConfig', 'liveCamId');",
+                  "  pm.expect(json.cameras).to.be.an('array').and.not.be.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/studio",
+            "description": "Fetches virtual conference room layout, 1-3 cameras, and Schmitt-trigger director settings."
+          }
+        },
+        {
+          "name": "PUT PTZ Studio Configuration (Director Tuning)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Persists director config and broadcasts studio_config', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.directorConfig.holdTimeMs).to.eql(1800);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"directorConfig\": {\n    \"slewSpeedDegPerSec\": 120,\n    \"instantCut\": false,\n    \"holdTimeMs\": 1800,\n    \"confirmTimeMs\": 350,\n    \"hysteresisMarginPercent\": 20\n  }\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/studio",
+            "description": "Updates PTZ Director hysteresis settings and broadcasts studio_config over SSE."
+          }
+        }
+      ]
+    },
+    {
+      "name": "06 - Hardware Node Provisioning (Self-Cleaning)",
+      "description": "Demonstrates role-aware device listing plus full node CRUD, API key rotation, safe measurement purge, and cleanup.",
+      "item": [
+        {
+          "name": "GET Devices (Viewer - Sanitized, No api_key)",
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Viewer response omits api_key secret', () => {",
+                  "  const list = pm.response.json();",
+                  "  pm.expect(list).to.be.an('array').and.not.be.empty;",
+                  "  pm.expect(list[0]).to.not.have.property('api_key');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{viewer_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices",
+            "description": "Verifies viewers can see device status without leaking hardware API keys."
+          }
+        },
+        {
+          "name": "GET Devices (Admin - Includes api_key & total_events)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Admin response includes api_key and total_events', () => {",
+                  "  const list = pm.response.json();",
+                  "  pm.expect(list[0].api_key).to.be.a('string').and.not.be.empty;",
+                  "  pm.expect(list[0].total_events).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices",
+            "description": "Administrators receive full node metadata including api_key and total_events."
+          }
+        },
+        {
+          "name": "POST Provision Temporary Demo Node",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Saves temp_device_id and generated API key', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.id).to.be.a('number');",
+                  "  pm.expect(json.api_key).to.be.a('string').and.not.be.empty;",
+                  "  pm.environment.set('temp_device_id', String(json.id));",
+                  "  pm.environment.set('temp_device_api_key', json.api_key);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Seminar Demo Array Node\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices",
+            "description": "Creates a temporary node with an auto-generated API key and default calibration profile."
+          }
+        },
+        {
+          "name": "PUT Rename Temporary Demo Node",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Node renamed', () => {",
+                  "  pm.expect(pm.response.json().name).to.eql('Seminar Demo Array (Renamed)');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Seminar Demo Array (Renamed)\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/devices/{{temp_device_id}}",
+            "description": "Renames the temporary demo node."
+          }
+        },
+        {
+          "name": "POST Rotate Temporary Node API Key",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Generates a new distinct API key', () => {",
+                  "  const json = pm.response.json();",
+                  "  const oldKey = pm.environment.get('temp_device_api_key');",
+                  "  pm.expect(json.api_key).to.be.a('string').and.not.eql(oldKey);",
+                  "  pm.environment.set('temp_device_api_key', json.api_key);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{temp_device_id}}/api-key/rotate",
+            "description": "Rotates the temporary device's x-api-key secret."
+          }
+        },
+        {
+          "name": "DELETE Purge Temporary Node Measurements",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Purge succeeds and resets device trackers', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.success).to.eql(true);",
+                  "  pm.expect(json.deleted_records).to.be.a('number');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{temp_device_id}}/measurements",
+            "description": "Safely purges telemetry rows for the temporary node without touching Device #1."
+          }
+        },
+        {
+          "name": "DELETE Decommission Temporary Demo Node",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Temporary node deleted cleanly', () => {",
+                  "  pm.expect(pm.response.json().success).to.eql(true);",
+                  "  pm.environment.set('temp_device_id', '');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{temp_device_id}}",
+            "description": "Deletes the temporary demo node (ON DELETE CASCADE) so the DB stays clean."
+          }
+        }
+      ]
+    },
+    {
+      "name": "07 - User Management (Self-Cleaning)",
+      "description": "Registers a temporary user, lists users as admin, promotes/demotes role, deletes the temporary user, and logs out.",
+      "item": [
+        {
+          "name": "POST Register Temporary Viewer User",
+          "protocolProfileBehavior": {
+            "disableCookies": true
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('New user defaults to viewer role', () => {",
+                  "  const json = pm.response.json();",
+                  "  pm.expect(json.user.role).to.eql('viewer');",
+                  "  pm.environment.set('temp_user_id', String(json.user.id));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo_{{$timestamp}}\",\n  \"email\": \"demo_{{$timestamp}}@acoustic-doa.local\",\n  \"password\": \"DemoPass123!\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/auth/register",
+            "description": "Public self-registration always assigns the viewer role."
+          }
+        },
+        {
+          "name": "GET List Users (Admin)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Contains newly registered temp user', () => {",
+                  "  const users = pm.response.json().users;",
+                  "  const targetId = Number(pm.environment.get('temp_user_id'));",
+                  "  pm.expect(users.some((u) => u.id === targetId)).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/users",
+            "description": "Lists all registered user accounts (admin only)."
+          }
+        },
+        {
+          "name": "PATCH Promote Temp User to Admin",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Role updated to admin', () => {",
+                  "  pm.expect(pm.response.json().user.role).to.eql('admin');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"admin\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/users/{{temp_user_id}}/role",
+            "description": "Promotes the temporary demo user to admin."
+          }
+        },
+        {
+          "name": "PATCH Demote Temp User to Viewer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Role updated back to viewer', () => {",
+                  "  pm.expect(pm.response.json().user.role).to.eql('viewer');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"viewer\"\n}"
+            },
+            "url": "{{https_base_url}}/api/v1/users/{{temp_user_id}}/role",
+            "description": "Demotes the temporary demo user back to viewer."
+          }
+        },
+        {
+          "name": "DELETE Remove Temporary User",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status code is 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Temporary user deleted cleanly', () => {",
+                  "  pm.expect(pm.response.json().success).to.eql(true);",
+                  "  pm.environment.set('temp_user_id', '');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" }
+            ],
+            "url": "{{https_base_url}}/api/v1/users/{{temp_user_id}}",
+            "description": "Deletes the temporary demo user account."
+          }
+        },
+        {
+          "name": "POST Logout (Clear Session Cookie)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Logout returns 200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('Clears acoustic_session cookie', () => {",
+                  "  const setCookie = pm.response.headers.get('Set-Cookie') || '';",
+                  "  pm.expect(setCookie).to.include('acoustic_session=;');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{https_base_url}}/api/v1/auth/logout",
+            "description": "Clears the HttpOnly acoustic_session cookie."
+          }
+        }
+      ]
+    },
+    {
+      "name": "08 - [Manual] Real-Time SSE Stream",
+      "description": "Uncheck this folder when running Collection Runner because Server-Sent Events stay open indefinitely. Run individually while sending binary batches or running 'npm run simulate' to showcase live streaming.",
+      "item": [
+        {
+          "name": "GET Live SSE Event Stream (Manual Demo)",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "Accept", "value": "text/event-stream" }
+            ],
+            "url": "{{https_base_url}}/api/v1/devices/{{device_id}}/stream",
+            "description": "Opens a long-lived Server-Sent Events stream emitting 'connected', 'measurement_batch', 'device_config', 'zones_config', 'studio_config', and 15s 'heartbeat' events. Use device_id=0 for a wildcard stream across all devices."
+          }
+        }
+      ]
+    }
+  ]
+}
